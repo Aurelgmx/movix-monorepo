@@ -29,19 +29,34 @@ jobs:
           if [ ! -d "android" ]; then
             npx expo prebuild --platform android --no-install
           fi
-      - name: Align Kotlin version for Compose Compiler
-        working-directory: app/android
+      - name: Fix Kotlin 1.9.24 -> 1.9.25 in Android & Expo modules
         run: |
-          if [ -f "build.gradle" ]; then
-            sed -i 's/1\.9\.24/1.9.25/g' build.gradle
-          fi
-          if [ -f "app/build.gradle" ]; then
-            sed -i 's/1\.9\.24/1.9.25/g' app/build.gradle
-          fi
-          if [ -f "gradle.properties" ]; then
-            grep -q "kotlinVersion" gradle.properties || echo "kotlinVersion=1.9.25" >> gradle.properties
-            sed -i 's/kotlinVersion=.*/kotlinVersion=1.9.25/g' gradle.properties
-          fi
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          root = Path("app")
+          targets = [
+              p for p in root.rglob("*")
+              if p.is_file() and p.name in {
+                  "build.gradle", "build.gradle.kts",
+                  "settings.gradle", "settings.gradle.kts",
+                  "gradle.properties", "ExpoModulesCorePlugin.gradle"
+              }
+          ]
+          for p in targets:
+              text = p.read_text(encoding="utf-8", errors="ignore")
+              new_text = text.replace("1.9.24", "1.9.25")
+              if new_text != text:
+                  p.write_text(new_text, encoding="utf-8")
+                  print("Patched:", p)
+
+          gp = root / "android" / "gradle.properties"
+          if gp.exists():
+              txt = gp.read_text(encoding="utf-8", errors="ignore")
+              lines = [l for l in txt.splitlines() if not l.startswith(("kotlinVersion=", "android.kotlinVersion="))]
+              lines.append("kotlinVersion=1.9.25")
+              gp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          EOF
       - name: Assemble debug APK
         working-directory: app/android
         run: ./gradlew assembleDebug --no-daemon -PkotlinVersion=1.9.25 -Pexpo.kotlinVersion=1.9.25
