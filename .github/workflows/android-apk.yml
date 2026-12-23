@@ -11,6 +11,9 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      ORG_GRADLE_PROJECT_kotlinVersion: "1.9.25"
+      ORG_GRADLE_PROJECT_expo_kotlinVersion: "1.9.25"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,37 +32,40 @@ jobs:
           if [ ! -d "android" ]; then
             npx expo prebuild --platform android --no-install
           fi
-      - name: Fix Kotlin 1.9.24 -> 1.9.25 in Android & Expo modules
+      - name: Force Kotlin 1.9.25 via Gradle init script
+        working-directory: app/android
         run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-
-          root = Path("app")
-          targets = [
-              p for p in root.rglob("*")
-              if p.is_file() and p.name in {
-                  "build.gradle", "build.gradle.kts",
-                  "settings.gradle", "settings.gradle.kts",
-                  "gradle.properties", "ExpoModulesCorePlugin.gradle"
+          cat <<'EOF' > init.gradle
+          allprojects {
+            ext.kotlinVersion = "1.9.25"
+            buildscript {
+              ext.kotlinVersion = "1.9.25"
+              configurations.classpath.resolutionStrategy.eachDependency { details ->
+                if (details.requested.group == "org.jetbrains.kotlin") {
+                  details.useVersion "1.9.25"
+                }
               }
-          ]
-          for p in targets:
-              text = p.read_text(encoding="utf-8", errors="ignore")
-              new_text = text.replace("1.9.24", "1.9.25")
-              if new_text != text:
-                  p.write_text(new_text, encoding="utf-8")
-                  print("Patched:", p)
-
-          gp = root / "android" / "gradle.properties"
-          if gp.exists():
-              txt = gp.read_text(encoding="utf-8", errors="ignore")
-              lines = [l for l in txt.splitlines() if not l.startswith(("kotlinVersion=", "android.kotlinVersion="))]
-              lines.append("kotlinVersion=1.9.25")
-              gp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            }
+            configurations.all {
+              resolutionStrategy.eachDependency { details ->
+                if (details.requested.group == "org.jetbrains.kotlin") {
+                  details.useVersion "1.9.25"
+                }
+              }
+            }
+            tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+              kotlinOptions {
+                freeCompilerArgs += [
+                  "-P",
+                  "plugin:androidx.compose.compiler.plugins.kotlin:suppressKotlinVersionCompatibilityCheck=true"
+                ]
+              }
+            }
+          }
           EOF
       - name: Assemble debug APK
         working-directory: app/android
-        run: ./gradlew assembleDebug --no-daemon -PkotlinVersion=1.9.25 -Pexpo.kotlinVersion=1.9.25
+        run: ./gradlew --init-script init.gradle assembleDebug --no-daemon -PkotlinVersion=1.9.25 -Pexpo.kotlinVersion=1.9.25
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
