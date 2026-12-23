@@ -23,39 +23,17 @@ jobs:
       - name: Install app dependencies
         working-directory: app
         run: npm install
-      - name: Prebuild Android project (if missing)
+      - name: Align Expo dependencies
         working-directory: app
-        run: |
-          rm -rf android
-          npx expo prebuild --platform android --no-install
-      - name: Force Kotlin 1.9.25 in gradle.properties
-        working-directory: app/android
-        run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-
-          gp = Path("gradle.properties")
-          lines = gp.read_text(encoding="utf-8").splitlines() if gp.exists() else []
-          lines = [
-              l for l in lines
-              if not l.startswith(("kotlinVersion=", "org.gradle.jvmargs="))
-          ]
-          lines.append("kotlinVersion=1.9.25")
-          lines.append("org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g")
-          gp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-          for rel in ("build.gradle", "app/build.gradle"):
-              p = Path(rel)
-              if p.exists():
-                  txt = p.read_text(encoding="utf-8")
-                  p.write_text(txt.replace("1.9.24", "1.9.25"), encoding="utf-8")
-          EOF
+        run: npx expo install --fix
+      - name: Prebuild Android project
+        working-directory: app
+        run: npx expo prebuild --platform android --clean --no-install
       - name: Assemble debug APK
         working-directory: app/android
-        run: ./gradlew assembleDebug --no-daemon -PkotlinVersion=1.9.25
+        run: ./gradlew assembleDebug --no-daemon
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: movix-debug-apk
           path: app/android/app/build/outputs/apk/debug/app-debug.apk
-
