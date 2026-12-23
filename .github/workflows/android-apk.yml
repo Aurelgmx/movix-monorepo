@@ -11,9 +11,6 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    env:
-      ORG_GRADLE_PROJECT_kotlinVersion: "1.9.25"
-      ORG_GRADLE_PROJECT_expo_kotlinVersion: "1.9.25"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,45 +26,36 @@ jobs:
       - name: Prebuild Android project (if missing)
         working-directory: app
         run: |
-          if [ ! -d "android" ]; then
-            npx expo prebuild --platform android --no-install
-          fi
-      - name: Force Kotlin 1.9.25 via Gradle init script
+          rm -rf android
+          npx expo prebuild --platform android --no-install
+      - name: Force Kotlin 1.9.25 in gradle.properties
         working-directory: app/android
         run: |
-          cat <<'EOF' > init.gradle
-          allprojects {
-            ext.kotlinVersion = "1.9.25"
-            buildscript {
-              ext.kotlinVersion = "1.9.25"
-              configurations.classpath.resolutionStrategy.eachDependency { details ->
-                if (details.requested.group == "org.jetbrains.kotlin") {
-                  details.useVersion "1.9.25"
-                }
-              }
-            }
-            configurations.all {
-              resolutionStrategy.eachDependency { details ->
-                if (details.requested.group == "org.jetbrains.kotlin") {
-                  details.useVersion "1.9.25"
-                }
-              }
-            }
-            tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-              kotlinOptions {
-                freeCompilerArgs += [
-                  "-P",
-                  "plugin:androidx.compose.compiler.plugins.kotlin:suppressKotlinVersionCompatibilityCheck=true"
-                ]
-              }
-            }
-          }
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          gp = Path("gradle.properties")
+          lines = gp.read_text(encoding="utf-8").splitlines() if gp.exists() else []
+          lines = [
+              l for l in lines
+              if not l.startswith(("kotlinVersion=", "org.gradle.jvmargs="))
+          ]
+          lines.append("kotlinVersion=1.9.25")
+          lines.append("org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g")
+          gp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          for rel in ("build.gradle", "app/build.gradle"):
+              p = Path(rel)
+              if p.exists():
+                  txt = p.read_text(encoding="utf-8")
+                  p.write_text(txt.replace("1.9.24", "1.9.25"), encoding="utf-8")
           EOF
       - name: Assemble debug APK
         working-directory: app/android
-        run: ./gradlew --init-script init.gradle assembleDebug --no-daemon -PkotlinVersion=1.9.25 -Pexpo.kotlinVersion=1.9.25
+        run: ./gradlew assembleDebug --no-daemon -PkotlinVersion=1.9.25
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: movix-debug-apk
           path: app/android/app/build/outputs/apk/debug/app-debug.apk
+
